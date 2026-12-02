@@ -24,6 +24,44 @@ final class VectorNode {
   final String text;
 }
 
+// Kubai outlines often use an opaque white rectangle with one black hole.
+// Keeping the two source nodes lets the painter erase the current animated
+// silhouette directly. Other masks use the full luminance compositor.
+typedef Cutout = ({int background, int hole, ui.Rect bounds});
+
+Cutout? _simpleCutout(VectorNode mask, List<VectorNode> nodes) {
+  if (mask.children.length != 2 ||
+      !mask.attrs.keys.every(
+        const {'id', 'x', 'y', 'width', 'height'}.contains,
+      )) {
+    return null;
+  }
+  final background = nodes[mask.children.first];
+  final hole = nodes[mask.children.last];
+  final a = background.attrs;
+  if (background.tag != 'rect' ||
+      a['fill'] != '#fff' ||
+      !a.keys.every(const {'x', 'y', 'width', 'height', 'fill'}.contains) ||
+      hole.attrs['fill'] != '#000' ||
+      !const {'path', 'circle'}.contains(hole.tag) ||
+      !hole.attrs.keys.every(
+        const {'d', 'cx', 'cy', 'r', 'fill', 'fill-rule'}.contains,
+      )) {
+    return null;
+  }
+  final rect = ui.Rect.fromLTWH(
+    (a['x'] as num?)?.toDouble() ?? 0,
+    (a['y'] as num?)?.toDouble() ?? 0,
+    (a['width'] as num?)?.toDouble() ?? 0,
+    (a['height'] as num?)?.toDouble() ?? 0,
+  );
+  return (
+    background: mask.children.first,
+    hole: mask.children.last,
+    bounds: rect,
+  );
+}
+
 final class IconScene {
   IconScene(KubaiIconData icon)
     : nodes = (_unpack(icon.encodedScene) as List)
@@ -32,11 +70,18 @@ final class IconScene {
     for (var i = 0; i < nodes.length; i++) {
       final id = nodes[i].attrs['id'];
       if (id is String) ids[id] = i;
+      final node = nodes[i];
+      if (node.tag == 'mask') {
+        final cutout = _simpleCutout(node, nodes);
+        if (cutout != null) cutouts[i] = cutout;
+      }
     }
   }
   final List<VectorNode> nodes;
   final ids = <String, int>{};
+  final cutouts = <int, Cutout>{};
   final paths = Expando<ui.Path>();
+  final contours = Expando<List<ui.PathMetric>>();
 }
 
 class _AttributeTrack {
@@ -80,6 +125,43 @@ dynamic _mix(dynamic a, dynamic b, double t) {
     );
   }
   return t < .5 ? a : b;
+}
+
+/// Continues a toggle from the displayed geometry when hover and selection
+/// change on different animation tracks before the previous track settles.
+final class PoseTransition {
+  PoseTransition(IconScene scene, this.from, this.to) {
+    for (final index in {...from.keys, ...to.keys}) {
+      final initial = from[index] ?? const <String, dynamic>{};
+      final finalFields = to[index] ?? const <String, dynamic>{};
+      final base = scene.nodes[index].attrs;
+      for (final key in {...initial.keys, ...finalFields.keys}) {
+        dynamic resolved(Fields fields) {
+          final value = fields.containsKey(key) ? fields[key] : base[key];
+          return value ??
+              switch (key) {
+                'transform' => const [1, 0, 0, 1, 0, 0],
+                'opacity' => 1.0,
+                _ => null,
+              };
+        }
+
+        _fields.add((index, key, resolved(initial), resolved(finalFields)));
+      }
+    }
+  }
+  final Frame from, to;
+  final _fields = <(int, String, dynamic, dynamic)>[];
+
+  Frame sample(double t) {
+    if (t <= 0) return from;
+    if (t >= 1) return to;
+    final result = <int, Fields>{};
+    for (final (index, key, start, end) in _fields) {
+      (result[index] ??= {})[key] = _mix(start, end, t);
+    }
+    return result;
+  }
 }
 
 final class IconMotion {

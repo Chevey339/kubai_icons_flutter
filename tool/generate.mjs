@@ -101,20 +101,54 @@ for (const [group, klass, style] of [
       if (line) {
         if (length > 0)
           motions.enter = scene.record(length, (f) => line.at(f * length));
+        // Fast path deformations need extra samples between display frames.
+        // The simplifier only retains keys that change the drawn geometry.
+        if (motions.enter?.some(([, attribute]) => attribute === 'd')) {
+          line.rest();
+          motions.enter = scene.record(length, (f) => line.at(f * length), 180);
+        }
         if (!Number.isFinite(length)) throw Error('Invalid duration');
       } else {
-        function capture(key, duration, start) {
-          const startTime = now;
-          start();
-          motions[key] = scene.record(duration, (f) =>
-            tick(startTime + f * duration),
+        function capture(key, duration, setState, target) {
+          function sample(rate) {
+            const startTime = now;
+            setState(target, false);
+            return scene.record(
+              duration,
+              (f) => tick(startTime + f * duration),
+              rate,
+            );
+          }
+          const track = sample(60);
+          // When a procedural drawing adds/removes segments there is no
+          // continuous path to interpolate across that interval.
+          const changesTopology = track.some(
+            ([, attr, keys]) =>
+              attr === 'd' &&
+              keys.some(
+                ([, path], i) => i > 0 && path?.[0] !== keys[i - 1][1]?.[0],
+              ),
           );
+          if (changesTopology) {
+            setState(!target, true);
+            motions[key] = sample(180);
+          } else {
+            motions[key] = track;
+          }
         }
-        capture('enter', length, () => ctrl.hover(true));
-        capture('exit', back, () => ctrl.hover(false));
+        const hover = (value, instant) => ctrl.hover(value, instant);
+        capture('enter', length, hover, true);
+        capture('exit', back, hover, false);
         if (ic.tap) {
-          capture('on', length, () => ctrl.state({ active: true }));
-          capture('off', back, () => ctrl.state({ active: false }));
+          const select = (value, instant) =>
+            ctrl.state({ active: value }, instant);
+          capture('on', length, select, true);
+          capture('selectedEnter', length, hover, true);
+          capture('selectedExit', back, hover, false);
+          capture('off', back, select, false);
+          hover(true, true);
+          capture('hoverOn', length, select, true);
+          capture('hoverOff', back, select, false);
         }
         ctrl.destroy();
       }
@@ -158,9 +192,19 @@ for (const [style, { rows, klass }] of result) {
       klass +
       ' {\n' +
       rows
-        .map((r) =>
-          '  /// The `' + r.m.name + '` icon in the ' + r.m.category + ' category.\n' +
-          '  static const ' + r.ident + ' = ' + r.expression + ';\n')
+        .map(
+          (r) =>
+            '  /// The `' +
+            r.m.name +
+            '` icon in the ' +
+            r.m.category +
+            ' category.\n' +
+            '  static const ' +
+            r.ident +
+            ' = ' +
+            r.expression +
+            ';\n',
+        )
         .join('') +
       '}\n',
   );

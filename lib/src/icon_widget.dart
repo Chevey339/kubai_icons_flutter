@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -71,11 +73,9 @@ class _KubaiIconState extends State<KubaiIcon>
   VectorRenderer? _renderer;
   Color? _lastColor;
   String? _track;
-  bool _wanted = false,
-      _pulse = false,
-      _reduced = false,
-      _hover = false,
-      _on = false;
+  PoseTransition? _interrupted;
+  Timer? _tapRelease;
+  bool _wanted = false, _reduced = false, _hover = false, _on = false;
   Offset? _down;
 
   AnimationController get _controller =>
@@ -91,7 +91,8 @@ class _KubaiIconState extends State<KubaiIcon>
     final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduced != _reduced || (_track == null && widget.active == true)) {
       _reduced = reduced;
-      _command(widget.active ?? _wanted, instant: reduced || !_line);
+      final target = widget.active ?? (widget.icon.toggles ? _hover : _wanted);
+      _command(target, instant: reduced || !_line);
     }
   }
 
@@ -100,13 +101,14 @@ class _KubaiIconState extends State<KubaiIcon>
     super.didUpdateWidget(old);
     final changed = widget.icon != old.icon;
     if (changed || widget.badgeColor != old.badgeColor) _renderer = null;
+    if (changed || !_canInteract) _tapRelease?.cancel();
     if (changed ||
         (!widget.interactive && _uncontrolled) ||
         old.progress != widget.progress ||
         (old.interactive != widget.interactive && !_canInteract)) {
       _animation?.stop();
       _track = null;
-      _pulse = false;
+      _interrupted = null;
       _wanted = false;
       _on = false;
       _hover = false;
@@ -118,43 +120,24 @@ class _KubaiIconState extends State<KubaiIcon>
   }
 
   void _finished(AnimationStatus status) {
-    if (status != AnimationStatus.completed &&
-        status != AnimationStatus.dismissed) {
-      return;
-    }
     if (_line &&
         status == AnimationStatus.completed &&
         _wanted &&
         widget.icon.loops &&
-        !_pulse &&
         !_reduced) {
       _controller.repeat();
-      return;
-    }
-    final reachesActivePose = (_track == 'enter' || _track == 'on')
-        ? status == AnimationStatus.completed
-        : status == AnimationStatus.dismissed;
-    if (_pulse && reachesActivePose && !_line && _wanted) {
-      _pulse = false;
-      _command(false);
     }
   }
 
-  void _command(
-    bool target, {
-    bool pulse = false,
-    bool toggle = false,
-    bool instant = false,
-  }) {
+  void _command(bool target, {bool toggle = false, bool instant = false}) {
     if (widget.progress != null) return;
     final wasWanted = _wanted;
     _wanted = target;
-    _pulse = pulse;
     if (_track == null && !target) return;
     final a = _controller;
     if (_line) {
       if (target && widget.icon.enterMs > 0 && !_reduced) {
-        if (!wasWanted || !a.isAnimating || pulse) {
+        if (!wasWanted || !a.isAnimating) {
           setState(() => _track = 'enter');
           a.duration = Duration(milliseconds: widget.icon.enterMs);
           a.forward(from: 0);
@@ -168,15 +151,24 @@ class _KubaiIconState extends State<KubaiIcon>
       }
       return;
     }
-    final tap = widget.icon.toggles && (toggle || widget.active != null || _on);
-    final enter = tap ? 'on' : 'enter', exit = tap ? 'off' : 'exit';
+    final selection = widget.icon.toggles && (toggle || widget.active != null);
+    final (enter, exit) = switch ((selection, _hover && _canInteract, _on)) {
+      (true, true, _) => ('hoverOn', 'hoverOff'),
+      (true, false, _) => ('on', 'off'),
+      (false, _, true) => ('selectedEnter', 'selectedExit'),
+      _ => ('enter', 'exit'),
+    };
+    final nextTrack = target ? enter : exit;
     if (instant || _reduced) {
       a.stop();
-      setState(() => _track = target ? enter : null);
-      a.value = target ? 1 : 0;
+      _interrupted = null;
+      setState(() => _track = nextTrack);
+      a.value = 1;
       return;
     }
-    if (a.isAnimating && (_track == enter || _track == exit)) {
+    final samePair = _track == enter || _track == exit;
+    if (samePair && wasWanted == target) return;
+    if (a.isAnimating && samePair && _interrupted == null) {
       if (target == (_track == enter)) {
         a.forward();
       } else {
@@ -184,8 +176,17 @@ class _KubaiIconState extends State<KubaiIcon>
       }
       return;
     }
-    if (target == wasWanted && _track != null && !pulse && !toggle) return;
-    setState(() => _track = target ? enter : exit);
+    final interrupted = widget.icon.toggles && a.isAnimating && _track != null
+        ? PoseTransition(
+            sceneFor(widget.icon),
+            _samplePose(widget.icon, _track, a.value, _interrupted),
+            motionFor(widget.icon).pose(nextTrack, 1),
+          )
+        : null;
+    setState(() {
+      _track = nextTrack;
+      _interrupted = interrupted;
+    });
     a.duration = Duration(
       milliseconds: target ? widget.icon.enterMs : widget.icon.exitMs,
     );
@@ -196,8 +197,14 @@ class _KubaiIconState extends State<KubaiIcon>
     if (widget.icon.toggles) {
       _on = !_on;
       _command(_on, toggle: true);
-    } else {
-      _command(true, pulse: !_hover);
+    } else if (!_hover) {
+      _command(true);
+      _tapRelease?.cancel();
+      // The upstream touch trigger holds for 460 ms of motion plus 240 ms.
+      _tapRelease = Timer(
+        const Duration(milliseconds: 700),
+        () => _command(false),
+      );
     }
   }
 
@@ -220,6 +227,7 @@ class _KubaiIconState extends State<KubaiIcon>
           explicit == null ? _track : 'enter',
           explicit,
           _animation,
+          explicit == null ? _interrupted : null,
         ),
       ),
     );
@@ -228,12 +236,13 @@ class _KubaiIconState extends State<KubaiIcon>
     if (_canInteract) {
       child = MouseRegion(
         onEnter: (_) {
+          _tapRelease?.cancel();
           _hover = true;
-          if (!_on) _command(true);
+          _command(true);
         },
         onExit: (_) {
           _hover = false;
-          if (!_on) _command(false);
+          _command(false);
         },
         child: Listener(
           behavior: HitTestBehavior.translucent,
@@ -260,24 +269,42 @@ class _KubaiIconState extends State<KubaiIcon>
 
   @override
   void dispose() {
+    _tapRelease?.cancel();
     _animation?.dispose();
     super.dispose();
   }
 }
 
+Frame _samplePose(
+  KubaiIconData icon,
+  String? track,
+  double progress,
+  PoseTransition? interrupted,
+) {
+  if (track == null) return const {};
+  if (interrupted != null) {
+    return interrupted.sample(const Cubic(.22, 1, .36, 1).transform(progress));
+  }
+  return motionFor(icon).pose(track, progress);
+}
+
 class _IconPainter extends CustomPainter {
-  _IconPainter(this.renderer, this.track, this.progress, this.animation)
-    : super(repaint: animation);
+  _IconPainter(
+    this.renderer,
+    this.track,
+    this.progress,
+    this.animation,
+    this.interrupted,
+  ) : super(repaint: animation);
   final VectorRenderer renderer;
   final String? track;
   final double? progress;
   final Animation<double>? animation;
+  final PoseTransition? interrupted;
   @override
   void paint(Canvas canvas, Size size) {
     final position = progress ?? animation?.value ?? 0;
-    final pose = track == null
-        ? const <int, Fields>{}
-        : motionFor(renderer.icon).pose(track!, position);
+    final pose = _samplePose(renderer.icon, track, position, interrupted);
     renderer.paint(canvas, size, pose);
   }
 
@@ -286,5 +313,6 @@ class _IconPainter extends CustomPainter {
       renderer != old.renderer ||
       track != old.track ||
       progress != old.progress ||
-      animation != old.animation;
+      animation != old.animation ||
+      interrupted != old.interrupted;
 }

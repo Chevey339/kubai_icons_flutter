@@ -518,7 +518,7 @@ class _GalleryState extends State<_Gallery> {
   );
 }
 
-class _Cell extends StatefulWidget {
+class _Cell extends StatelessWidget {
   const _Cell({
     super.key,
     required this.icon,
@@ -532,52 +532,48 @@ class _Cell extends StatefulWidget {
   final bool selected, animated;
   final VoidCallback onTap;
   @override
-  State<_Cell> createState() => _CellState();
-}
-
-class _CellState extends State<_Cell> {
-  var _hover = false;
-  @override
   Widget build(BuildContext context) => Semantics(
-    selected: widget.selected,
+    selected: selected,
     button: true,
-    label: widget.icon.name,
+    label: icon.name,
     child: Material(
-      color: widget.selected
-          ? Color.lerp(Colors.white, widget.color, .07)
-          : Colors.white,
+      color: selected ? Color.lerp(Colors.white, color, .07) : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: widget.selected ? widget.color : _border),
+        side: BorderSide(color: selected ? color : _border),
       ),
       child: InkWell(
-        onTap: widget.onTap,
-        onHover: (h) => setState(() => _hover = h),
+        onTap: onTap,
         borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              KubaiIcon(
-                widget.icon,
-                color: widget.color,
-                size: 33,
-                active: widget.animated ? _hover : null,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                widget.icon.name,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: widget.selected ? _ink : _muted,
-                  fontSize: 11,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Transform.translate(
+              offset: const Offset(0, -9),
+              transformHitTests: false,
+              child: animated
+                  ? KubaiIcon.animated(icon, size: 33, color: color)
+                  : KubaiIcon(icon, size: 33, color: color),
+            ),
+            IgnorePointer(
+              child: Align(
+                alignment: const Alignment(0, .53),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    icon.name,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? _ink : _muted,
+                      fontSize: 11,
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     ),

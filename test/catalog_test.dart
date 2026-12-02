@@ -33,7 +33,16 @@ void main() {
               <int, Fields>{},
               mid,
               if (icon.exitMs > 0) motion.pose('exit', .58),
-              if (icon.toggles) motion.pose('on', .68),
+              if (icon.toggles)
+                for (final track in [
+                  'on',
+                  'off',
+                  'selectedEnter',
+                  'selectedExit',
+                  'hoverOn',
+                  'hoverOff',
+                ])
+                  motion.pose(track, .68),
             ];
             for (final frame in frames) {
               final recorder = ui.PictureRecorder();

@@ -14,8 +14,11 @@ const omit = new Set(
 const round = (n) => Math.round(n * 10000) / 10000;
 const identity = [1, 0, 0, 1, 0, 0];
 
-function pathValue(value) {
-  const path = svgpath(value).abs().unshort().unarc();
+function pathValue(value, animated) {
+  const path = svgpath(value).abs().unshort();
+  // Precompute fixed curves. In a moving path, retain arcs so changing radii
+  // cannot change how many cubic segments two adjacent keyframes contain.
+  if (!animated) path.unarc();
   if (path.err) throw Error(path.err);
   let ops = '';
   const numbers = [];
@@ -30,18 +33,18 @@ function pathValue(value) {
       args.unshift(prevX);
     }
     op = op.toUpperCase();
-    if (!'MLCQZ'.includes(op)) throw Error('Unsupported path command ' + op);
+    if (!'MLCQZA'.includes(op)) throw Error('Unsupported path command ' + op);
     ops += op;
     numbers.push(...args.map(round));
   });
   return [ops, ...numbers];
 }
 
-function valueOf(key, value) {
+function valueOf(key, value, animated = false) {
   if (key === 'transform')
     return value ? parseTransform(value).toArray().map(round) : identity;
   if (value == null || value === '') return null;
-  if (key === 'd') return pathValue(value);
+  if (key === 'd') return pathValue(value, animated);
   if (key === 'stroke-dasharray')
     return value === 'none'
       ? null
@@ -148,14 +151,11 @@ export function makeScene(root) {
     const track = (key) => {
       if (omit.has(key) || key === 'style' || key.startsWith('data-')) return;
       const id = index + ':' + key;
-      if (!slots.has(id))
-        slots.set(id, {
-          index,
-          key,
-          element,
-          initial: element.getAttribute(key),
-          cache: new Map(),
-        });
+      if (!slots.has(id)) {
+        const initial = element.getAttribute(key);
+        if (key === 'd' && initial) attrs.d = pathValue(initial, true);
+        slots.set(id, { index, key, element, initial, cache: new Map() });
+      }
       dirty.add(id);
     };
     const set = element.setAttribute.bind(element),
@@ -176,8 +176,8 @@ export function makeScene(root) {
   }
   visit(root);
   // Each run starts in the pose left by the previous track.
-  function record(duration, advance) {
-    const steps = Math.max(2, Math.ceil((duration * 60) / 1000));
+  function record(duration, advance, samplesPerSecond = 60) {
+    const steps = Math.max(2, Math.ceil((duration * samplesPerSecond) / 1000));
     const changes = new Map();
     for (let i = 0; i <= steps; i++) {
       advance(i / steps);
@@ -196,7 +196,7 @@ export function makeScene(root) {
       let raw = slot.initial,
         pos = 0;
       const convert = (s) => {
-        if (!slot.cache.has(s)) slot.cache.set(s, valueOf(slot.key, s));
+        if (!slot.cache.has(s)) slot.cache.set(s, valueOf(slot.key, s, true));
         return slot.cache.get(s);
       };
       for (let i = 0; i <= steps; i++) {

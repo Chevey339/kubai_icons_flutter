@@ -57,11 +57,19 @@ final class _Palette {
 
       final first = stop(inner.substring(0, comma));
       final second = stop(inner.substring(comma + 1));
-      return ui.Color.lerp(
-        first.$1,
-        second.$1,
-        second.$2 ?? 1 - (first.$2 ?? .5),
-      )!;
+      // CSS color-mix(in srgb, ...) interpolates premultiplied channels.
+      final left = first.$1.withValues(colorSpace: ui.ColorSpace.sRGB);
+      final right = second.$1.withValues(colorSpace: ui.ColorSpace.sRGB);
+      final t = second.$2 ?? 1 - (first.$2 ?? .5);
+      final a = left.a * (1 - t), b = right.a * t;
+      final alpha = a + b;
+      if (alpha == 0) return const ui.Color(0x00000000);
+      return ui.Color.from(
+        alpha: alpha,
+        red: (left.r * a + right.r * b) / alpha,
+        green: (left.g * a + right.g * b) / alpha,
+        blue: (left.b * a + right.b * b) / alpha,
+      );
     }
     throw FormatException('Unsupported Kubai paint', s);
   }
@@ -170,11 +178,20 @@ class VectorRenderer {
         ]),
       );
     }
-    final stencilIds = [
-      _ref(a['clip-path']),
-      _ref(a['mask']),
-    ].whereType<int>().toList();
-    if (opacity < 1 || stencilIds.isNotEmpty) {
+    final clipId = _ref(a['clip-path']), maskId = _ref(a['mask']);
+    var cutout = scene.cutouts[maskId];
+    if (cutout != null &&
+        (frame.containsKey(maskId) ||
+            frame.containsKey(cutout.background) ||
+            !(frame[cutout.hole]?.keys.every(
+                  const {'d', 'cx', 'cy', 'r'}.contains,
+                ) ??
+                true))) {
+      cutout = null;
+    }
+    if (cutout != null) canvas.clipRect(cutout.bounds);
+    final saveGroup = opacity < 1 || maskId != null || clipId != null;
+    if (saveGroup) {
       canvas.saveLayer(
         null,
         ui.Paint()
@@ -209,17 +226,25 @@ class VectorRenderer {
         final tint = _palette.color(f['color'] as String);
         canvas.save();
         canvas.translate(0, 2);
-        canvas.saveLayer(
-          null,
-          ui.Paint()
-            ..imageFilter = ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2)
-            ..colorFilter = ui.ColorFilter.mode(
-              tint.withValues(alpha: tint.a * _num(f['opacity'], .21)),
-              ui.BlendMode.srcIn,
-            ),
-        );
-        content();
-        canvas.restore();
+        final shadow = tint.withValues(alpha: tint.a * _num(f['opacity'], .21));
+        final silhouette = _opaqueShadowPath(n, style);
+        if (silhouette != null) {
+          canvas.drawPath(
+            silhouette,
+            ui.Paint()
+              ..color = shadow
+              ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 2),
+          );
+        } else {
+          canvas.saveLayer(
+            null,
+            ui.Paint()
+              ..imageFilter = ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2)
+              ..colorFilter = ui.ColorFilter.mode(shadow, ui.BlendMode.srcIn),
+          );
+          content();
+          canvas.restore();
+        }
         canvas.restore();
         content();
       } else {
@@ -248,37 +273,92 @@ class VectorRenderer {
         canvas.restore();
       }
     }
-    for (final id in stencilIds) {
-      final paint = ui.Paint()..blendMode = ui.BlendMode.dstIn;
-      if (scene.nodes[id].tag == 'mask') {
-        paint.colorFilter = const ui.ColorFilter.matrix([
-          0,
-          0,
-          0,
-          0,
-          255,
-          0,
-          0,
-          0,
-          0,
-          255,
-          0,
-          0,
-          0,
-          0,
-          255,
-          .2126,
-          .7152,
-          .0722,
-          0,
-          0,
-        ]);
+    if (clipId != null) _applyStencil(clipId);
+    if (cutout != null) {
+      final attrs = _attrs(cutout.hole);
+      final hole = _shapePath(scene.nodes[cutout.hole].tag, attrs);
+      if (hole != null) {
+        hole.fillType = attrs['fill-rule'] == 'evenodd'
+            ? ui.PathFillType.evenOdd
+            : ui.PathFillType.nonZero;
+        canvas.drawPath(hole, ui.Paint()..blendMode = ui.BlendMode.dstOut);
       }
-      canvas.saveLayer(null, paint);
-      _node(id, const {'fill': '#000'}, definition: true);
-      canvas.restore();
+    } else if (maskId != null) {
+      _applyStencil(maskId);
     }
-    if (opacity < 1 || stencilIds.isNotEmpty) canvas.restore();
+    if (saveGroup) canvas.restore();
+    canvas.restore();
+  }
+
+  // An inner highlight preserves an opaque silhouette. A single filled path
+  // can therefore cast the same shadow directly.
+  ui.Path? _opaqueShadowPath(VectorNode group, Fields inherited) {
+    if (group.children.length != 1 ||
+        _palette.accent.a < 1 ||
+        (_palette.badge?.a ?? 1) < 1 ||
+        _num(inherited['fill-opacity'], 1) != 1 ||
+        (inherited['stroke'] != null && inherited['stroke'] != 'none')) {
+      return null;
+    }
+    var index = group.children.single;
+    var child = scene.nodes[index];
+    if (child.tag == 'g') {
+      final attrs = _attrs(index);
+      final filter = attrs['filter'];
+      if (child.children.length != 1 ||
+          attrs.length != 1 ||
+          filter is! String ||
+          !filter.startsWith('url(#hi-')) {
+        return null;
+      }
+      index = child.children.single;
+      child = scene.nodes[index];
+    }
+    final attrs = _attrs(index);
+    if (child.tag != 'path' ||
+        attrs['fill'] == null ||
+        attrs['fill'] == 'none' ||
+        !attrs.keys.every(const {'d', 'fill', 'fill-rule'}.contains)) {
+      return null;
+    }
+    final path = _shapePath(child.tag, attrs);
+    if (path != null) {
+      path.fillType =
+          (attrs['fill-rule'] ?? inherited['fill-rule']) == 'evenodd'
+          ? ui.PathFillType.evenOdd
+          : ui.PathFillType.nonZero;
+    }
+    return path;
+  }
+
+  void _applyStencil(int id) {
+    final paint = ui.Paint()..blendMode = ui.BlendMode.dstIn;
+    if (scene.nodes[id].tag == 'mask') {
+      paint.colorFilter = const ui.ColorFilter.matrix([
+        0,
+        0,
+        0,
+        0,
+        255,
+        0,
+        0,
+        0,
+        0,
+        255,
+        0,
+        0,
+        0,
+        0,
+        255,
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+      ]);
+    }
+    canvas.saveLayer(null, paint);
+    _node(id, const {'fill': '#000'}, definition: true);
     canvas.restore();
   }
 
@@ -303,6 +383,18 @@ class VectorRenderer {
           path.cubicTo(next(), next(), next(), next(), next(), next());
         case 81:
           path.quadraticBezierTo(next(), next(), next(), next());
+        case 65: // SVG elliptical arc, preserving its original radii and flags.
+          final radius = ui.Radius.elliptical(next().abs(), next().abs());
+          final rotation = next(),
+              largeArc = next() >= .5,
+              clockwise = next() >= .5;
+          path.arcToPoint(
+            ui.Offset(next(), next()),
+            radius: radius,
+            rotation: rotation,
+            largeArc: largeArc,
+            clockwise: clockwise,
+          );
         case 90:
           path.close();
       }
@@ -311,18 +403,18 @@ class VectorRenderer {
     return path;
   }
 
-  void _shape(String tag, Fields a, Fields style) {
+  ui.Path? _shapePath(String tag, Fields a) {
     ui.Path path;
     switch (tag) {
       case 'path':
         final d = a['d'];
-        if (d is! List || d.isEmpty) return;
+        if (d is! List || d.isEmpty) return null;
         path = _path(d);
       case 'circle':
       case 'ellipse':
         final cx = _num(a['cx']), cy = _num(a['cy']);
         final rx = _num(a['r'] ?? a['rx']), ry = _num(a['r'] ?? a['ry']);
-        if (rx <= 0 || ry <= 0) return;
+        if (rx <= 0 || ry <= 0) return null;
         path = ui.Path()
           ..addOval(ui.Rect.fromLTRB(cx - rx, cy - ry, cx + rx, cy + ry));
       default:
@@ -332,7 +424,7 @@ class VectorRenderer {
           _num(a['width']),
           _num(a['height']),
         );
-        if (r.isEmpty) return;
+        if (r.isEmpty) return null;
         path = ui.Path()
           ..addRRect(
             ui.RRect.fromRectAndRadius(
@@ -344,6 +436,12 @@ class VectorRenderer {
             ),
           );
     }
+    return path;
+  }
+
+  void _shape(String tag, Fields a, Fields style) {
+    final path = _shapePath(tag, a);
+    if (path == null) return;
     path.fillType = (style['fill-rule'] ?? style['clip-rule']) == 'evenodd'
         ? ui.PathFillType.evenOdd
         : ui.PathFillType.nonZero;
@@ -372,16 +470,26 @@ class VectorRenderer {
     if (brush.strokeWidth <= 0) return;
     final dash = style['stroke-dasharray'];
     if (dash is List && dash.isNotEmpty) {
+      final contours = scene.contours[path] ??= path.computeMetrics().toList(
+        growable: false,
+      );
+      final pathLength = _num(a['pathLength']);
+      final unit = pathLength > 0
+          ? contours.fold<double>(0, (sum, m) => sum + m.length) / pathLength
+          : 1.0;
+      final lengths = dash.map((v) => math.max(0.0, _num(v) * unit)).toList();
+      if (lengths.length.isOdd) lengths.addAll(List.of(lengths));
+      final period = lengths.fold<double>(0, (sum, v) => sum + v);
+      if (period == 0) {
+        canvas.drawPath(path, brush);
+        return;
+      }
+      // SVG scales by the length of the entire path and restarts the pattern
+      // at each moveto, even when one dash spans more than a whole contour.
+      final start = -((_num(style['stroke-dashoffset']) * unit) % period);
       final dashed = ui.Path();
-      for (final metric in path.computeMetrics()) {
-        final pathLength = _num(a['pathLength']);
-        final unit = pathLength > 0 ? metric.length / pathLength : 1.0;
-        final lengths = dash.map((v) => math.max(0.0, _num(v) * unit)).toList();
-        if (lengths.length.isOdd) lengths.addAll(List.of(lengths));
-        final period = lengths.fold<double>(0, (a, b) => a + b);
-        if (period <= 0) continue;
-        var offset = -((_num(style['stroke-dashoffset']) * unit) % period),
-            k = 0;
+      for (final metric in contours) {
+        var offset = start, k = 0;
         while (offset < metric.length) {
           final end = offset + lengths[k];
           if (k.isEven && end > 0 && end > offset) {
@@ -431,7 +539,8 @@ class VectorRenderer {
       bounds.top + _num(a['y2']) * bounds.height,
     );
     if (start == end || colors.length == 1) {
-      return brush..color = colors.last.withValues(alpha: opacity);
+      return brush
+        ..color = colors.last.withValues(alpha: colors.last.a * opacity);
     }
     return brush
       ..color = const ui.Color(0xffffffff).withValues(alpha: opacity)
