@@ -58,6 +58,19 @@ Widget folderButton(bool isOpen, VoidCallback toggle) {
 
 Names use Dart lower camel case. For example, upstream `folder-plus` is `KubaiIcons.folderPlus`. Use named constants to let the release compiler discard unused drawings. A picker that needs every icon can import `package:kubai_icons_flutter/kubai_catalog.dart` and read `kubaiCatalog[KubaiStyle.layered]!`.
 
+## Release build size
+
+Named icons are tree-shaken individually. We built the same small app four ways with Flutter 3.47.6 and `kubai_icons_flutter` 0.1.1. We counted the icon drawings in the compiled Android arm64 and iOS arm64 release binaries. The baseline declared the package dependency and displayed two empty widgets.
+
+| App content | Icons retained on each platform | Android arm64 APK | Increase over baseline |
+| --- | ---: | ---: | ---: |
+| No icons | 0 | 13.22 MiB | — |
+| Static `KubaiIcons.folder` | 1 | 13.41 MiB | 192 KiB |
+| Static folder and animated `KubaiLineIcons.bell` | 2 | 13.41 MiB | 192 KiB |
+| Runtime lookup across the full `kubaiCatalog` | 5,345 | 26.10 MiB | 12.88 MiB |
+
+The APK increase includes the shared renderer and packaging overhead. Each retained icon includes its own motion data, even with the static constructor. Static drawing leaves the motion compressed until the widget plays it or draws an explicit timeline position. For a control that switches among a few icons at runtime, put just those named constants in a list or map.
+
 ## Motion and appearance
 
 | API | Behavior |

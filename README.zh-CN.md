@@ -58,6 +58,19 @@ Widget folderButton(bool isOpen, VoidCallback toggle) {
 
 图标名采用小驼峰写法，例如上游的 `folder-plus` 对应 `KubaiIcons.folderPlus`。应用按名称引用常量时，发布构建可以裁掉未使用的图标。制作图标选择器时，可以单独导入 `package:kubai_icons_flutter/kubai_catalog.dart`，通过 `kubaiCatalog[KubaiStyle.layered]!` 枚举整个分层图库。
 
+## 按需打包实测
+
+Flutter 会按图标裁剪未使用的数据。我们用 Flutter 3.47.6 和 `kubai_icons_flutter` 0.1.1，把同一个小应用分别构建成 Android arm64 和 iOS arm64 Release，并在编译后的原生二进制中逐个匹配图标。基线应用已添加包依赖，界面只显示两个空白组件。
+
+| 应用用法 | 每个平台实际保留的图标数 | Android arm64 APK 大小 | 相对基线增量 |
+| --- | ---: | ---: | ---: |
+| 不引用图标 | 0 | 13.22 MiB | — |
+| 只显示静态 `KubaiIcons.folder` | 1 | 13.41 MiB | 192 KiB |
+| 静态文件夹和动态 `KubaiLineIcons.bell` | 2 | 13.41 MiB | 192 KiB |
+| 在完整 `kubaiCatalog` 中动态查找 | 5,345 | 26.10 MiB | 12.88 MiB |
+
+APK 增量包含公共渲染器和打包开销。每个入包的图标都会携带自身的动效数据。只显示静态图标时，这部分数据保持压缩，首次播放或指定 `progress` 时才解码。如果按钮只在几个图标之间切换，把对应的命名常量放进自己的列表或映射即可。
+
 ## 动效和外观
 
 | 用法 | 效果 |
