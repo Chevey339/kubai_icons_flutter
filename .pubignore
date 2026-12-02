@@ -1,0 +1,13 @@
+/.dart_tool/
+/.idea/
+/build/
+/tool/node_modules/
+/example/build/
+/example/.dart_tool/
+/example/ios/Pods/
+/example/macos/Pods/
+**/ephemeral/
+**/xcuserdata/
+*.iml
+.DS_Store
+/pubspec.lock

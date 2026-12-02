@@ -1,0 +1,11 @@
+{
+  "name": "kubai-flutter-generator",
+  "private": true,
+  "type": "module",
+  "scripts": { "generate": "node generate.mjs" },
+  "dependencies": {
+    "kubai-icons": "0.20.1",
+    "linkedom": "0.18.12",
+    "svgpath": "2.6.0"
+  }
+}

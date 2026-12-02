@@ -1,0 +1,23 @@
+name: kubai_icons_flutter
+description: An unofficial Flutter port of Kubai Icons with layered, duotone, and line icons, native vector rendering, and the original icon motions.
+version: 0.1.0
+repository: https://github.com/Chevey339/kubai_icons_flutter
+issue_tracker: https://github.com/Chevey339/kubai_icons_flutter/issues
+topics:
+  - icons
+  - animation
+  - vector-graphics
+screenshots:
+  - description: Six icons animated in the layered, duotone, and line styles by the Flutter renderer.
+    path: doc/motion.gif
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+  flutter: '>=3.32.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  archive: ^4.0.7
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

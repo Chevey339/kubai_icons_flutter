@@ -1,0 +1,19 @@
+Kubai Icons for Flutter
+
+kubai_icons_flutter is an unofficial community port maintained independently
+by Chevey339 and the kubai_icons_flutter contributors.
+
+Original artwork and motion definitions
+Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
+Source distribution: kubai-icons 0.20.1 on npm
+Upstream project: https://github.com/kubai087/kubai-icons
+License: MIT. See licenses/kubai-icons.txt for the original notice.
+
+Flutter widgets, renderer, conversion tools, and example
+Copyright (c) 2026 Chevey339 and the kubai_icons_flutter contributors
+License: MIT. See LICENSE.
+
+The Kubai and Lumno names and logos remain with their respective rights
+holders. The upstream website and icon-authoring skill have separate
+license terms. The icon data in this distribution is derived from the
+MIT-licensed kubai-icons package.
